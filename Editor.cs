@@ -78,6 +78,7 @@ sealed partial class Editor : Form
         var top = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         quickTools.Dock = DockStyle.Left;
         top.Controls.Add(head);
+        top.Controls.Add(HistoryBar());
         top.Controls.Add(quickTools);
         layout.Controls.Add(top, 0, 0);
         var toolbar = Bar();
@@ -223,6 +224,7 @@ sealed partial class Editor : Form
             if (personal != null) LoadFile(personal);
             else SetDocument(document, null, false);
         }
+        if (history.Count == 0) SetDocument(document, null, false);
     }
 
     private void SetInstallations(TeklaVersion? manual)
@@ -299,6 +301,7 @@ sealed partial class Editor : Form
 
     private void SetDocument(XDocument next, string? path, bool changed)
     {
+        document.Changing -= RememberSelection;
         ClearCustomIcons();
         document = next;
         sourcePath = path;
@@ -306,6 +309,7 @@ sealed partial class Editor : Form
         suggestedName = path == null ? null : Path.GetFileName(path);
         tab = next.Root?.Name.LocalName == "Tab" ? next.Root : next.Root?.Element("Tab");
         item = null;
+        ResetHistory();
         IndexCommands();
         MergeCatalog(Catalog.ReadCommands(next));
         Render();
@@ -320,12 +324,17 @@ sealed partial class Editor : Form
 
     private void MarkChanged()
     {
-        dirty = true;
+        RecordEdit();
+        RefreshAfterEdit(dirty ? "Есть несохранённые изменения" : "Нет несохранённых изменений");
+    }
+
+    private void RefreshAfterEdit(string message)
+    {
         IndexCommands();
         if (usageFilter.SelectedIndex != (int)UsageFilter.All || occurrences.Keys.Any(id => !catalog.ContainsKey(id)))
             MergeCatalog(Catalog.ReadCommands(document));
         else commands.Invalidate();
-        Report("Есть несохранённые изменения");
+        Report(message);
         Render();
     }
 
@@ -401,7 +410,7 @@ sealed partial class Editor : Form
             if (whole)
             {
                 // The active XML retains its original base path for subsequent exports.
-                dirty = false;
+                MarkSaved();
             }
             Report("Сохранено  •  " + dialog.FileName);
         });
