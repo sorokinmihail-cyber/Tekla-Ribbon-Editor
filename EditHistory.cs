@@ -27,6 +27,8 @@ sealed partial class Editor
         private readonly Label footer = new() { TextAlign = ContentAlignment.MiddleCenter, BackColor = SystemColors.Control };
         private readonly ToolStripControlHost host;
         private readonly ToolTip hint = new();
+        private readonly System.Windows.Forms.Timer edgeTimer = new();
+        private int edgeDirection;
         private int highlighted;
         private int wheelDelta;
         private string verb = "";
@@ -40,8 +42,18 @@ sealed partial class Editor
             host = new ToolStripControlHost(panel) { AutoSize = false, Margin = Padding.Empty, Padding = Padding.Empty };
             Items.Add(host);
             rows.DrawItem += DrawRow;
-            rows.MouseMove += (_, e) => Hover(e.Location);
-            rows.MouseLeave += (_, _) => Highlight(0);
+            edgeTimer.Tick += (_, _) => ScrollAtEdge();
+            rows.MouseMove += (_, e) =>
+            {
+                Hover(e.Location);
+                int edge = rows.ItemHeight / 3;
+                SetEdge(e.Y < edge ? -1 : e.Y >= rows.ClientSize.Height - edge ? 1 : 0);
+            };
+            heading.MouseMove += (_, _) => SetEdge(-1);
+            footer.MouseMove += (_, _) => SetEdge(1);
+            foreach (Control area in new Control[] { heading, rows, footer })
+                area.MouseLeave += (_, _) => { SetEdge(0); Highlight(0); };
+            rows.MouseDown += (_, _) => SetEdge(0);
             rows.MouseClick += (_, e) =>
             {
                 if (e.Button == MouseButtons.Left) Choose(rows.IndexFromPoint(e.Location) + 1);
@@ -87,6 +99,29 @@ sealed partial class Editor
         private void Hover(Point point) =>
             Highlight(rows.ClientRectangle.Contains(point) ? rows.IndexFromPoint(point) + 1 : 0);
 
+        private void SetEdge(int direction)
+        {
+            if (!Visible || rows.Items.Count <= PageSize || MouseButtons != MouseButtons.None ||
+                (direction < 0 && rows.TopIndex == 0) ||
+                (direction > 0 && rows.TopIndex + PageSize >= rows.Items.Count))
+                direction = 0;
+            if (edgeDirection == direction) return;
+            edgeDirection = direction;
+            edgeTimer.Stop();
+            if (direction == 0) return;
+            edgeTimer.Interval = 400;
+            edgeTimer.Start();
+        }
+
+        private void ScrollAtEdge()
+        {
+            if (edgeDirection == 0) return;
+            edgeTimer.Interval = 120;
+            rows.TopIndex += edgeDirection;
+            Highlight(rows.TopIndex + (edgeDirection < 0 ? 1 : PageSize));
+            SetEdge(edgeDirection);
+        }
+
         private void Highlight(int count)
         {
             if (highlighted == count && footer.Text.Length > 0) return;
@@ -117,6 +152,7 @@ sealed partial class Editor
 
         protected override void OnClosed(ToolStripDropDownClosedEventArgs e)
         {
+            SetEdge(0);
             Application.RemoveMessageFilter(this);
             wheelDelta = 0;
             Highlight(0);
@@ -129,6 +165,7 @@ sealed partial class Editor
             if (disposing)
             {
                 Application.RemoveMessageFilter(this);
+                edgeTimer.Dispose();
                 hint.Dispose();
             }
             base.Dispose(disposing);
@@ -147,6 +184,7 @@ sealed partial class Editor
 
         private void ScrollRows(int delta, Point point)
         {
+            SetEdge(0);
             wheelDelta += delta;
             int ticks = wheelDelta / SystemInformation.MouseWheelScrollDelta;
             wheelDelta %= SystemInformation.MouseWheelScrollDelta;
@@ -158,6 +196,7 @@ sealed partial class Editor
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            SetEdge(0);
             if (keyData == Keys.Enter && highlighted > 0)
             {
                 Choose(highlighted);
