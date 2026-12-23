@@ -456,7 +456,7 @@ sealed partial class Editor : Form
     private void DrawCommandRow(DrawItemEventArgs e, string caption, string id, Bitmap? image)
     {
         var selected = e.State.HasFlag(DrawItemState.Selected);
-        e.Graphics.FillRectangle(selected ? Brushes.AliceBlue : Brushes.White, e.Bounds);
+        e.Graphics.FillRectangle(selected ? Brushes.LightSteelBlue : Brushes.White, e.Bounds);
         if (image != null) e.Graphics.DrawImage(image, 8, e.Bounds.Y + (e.Bounds.Height - 20) / 2, 20, 20);
         var line = new Rectangle(36, e.Bounds.Y, Math.Max(1, e.Bounds.Width - 44), e.Bounds.Height);
         var name = new Rectangle(line.X, line.Y, line.Width * 56 / 100, line.Height);
@@ -464,7 +464,7 @@ sealed partial class Editor : Form
         const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
             TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
         TextRenderer.DrawText(e.Graphics, caption, Font, id.Length == 0 ? line : name, selected ? Blue : Navy, flags);
-        TextRenderer.DrawText(e.Graphics, id, SystemFonts.MessageBoxFont, code, Color.SlateGray, flags);
+        TextRenderer.DrawText(e.Graphics, id, SystemFonts.MessageBoxFont, code, selected ? Navy : Color.SlateGray, flags);
     }
 
     private string ButtonLabel(XElement element)
@@ -539,7 +539,11 @@ sealed partial class Editor : Form
                     ToolTipText = (string?)child.Attribute("Command") ?? ""
                 };
                 if (child.HasElements) Populate(option.DropDownItems, child);
-                else option.Click += (_, _) => Report((string?)child.Attribute("Command") ?? option.Text ?? "");
+                else option.Click += (_, _) =>
+                {
+                    SelectCommand(child);
+                    Report((string?)child.Attribute("Command") ?? option.Text ?? "");
+                };
                 items.Add(option);
             }
         }
@@ -613,6 +617,27 @@ sealed partial class Editor : Form
     {
         item = selected;
         Render();
+        if (selected != null) SelectCommand(selected);
+    }
+
+    private void SelectCommand(XElement button)
+    {
+        var id = (string?)button.Attribute("Command");
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            commands.ClearSelected();
+            return;
+        }
+        if (catalog.TryAdd(id, Catalog.Humanize(id))) FilterCatalog();
+        var match = commands.Items.Cast<CommandEntry>().FirstOrDefault(entry => entry.Id == id);
+        if (match == null)
+        {
+            search.Clear();
+            match = commands.Items.Cast<CommandEntry>().First(entry => entry.Id == id);
+        }
+        commands.SelectedItem = match;
+        var visible = Math.Max(1, commands.ClientSize.Height / commands.ItemHeight);
+        commands.TopIndex = Math.Max(0, commands.SelectedIndex - visible / 2);
     }
 
     private Point dragOrigin;
@@ -950,9 +975,7 @@ sealed partial class Editor : Form
         visuals.Dispose();
         visuals = loaded;
         catalog.Clear();
-        MergeCatalog(results.Commands);
-        MergeCatalog(Catalog.ReadCommands(document));
-        MergeCatalog(imported);
+        MergeCatalog(results.Commands.Concat(Catalog.ReadCommands(document)).Concat(imported));
         Render();
         Report(visuals.Warning ?? $"Tekla {version.Name}   •   {catalog.Count} команд из {results.FileCount} файлов   •   {version.Install}");
     }
@@ -980,6 +1003,7 @@ sealed partial class Editor : Form
 
     private void FilterCatalog()
     {
+        var selectedId = (commands.SelectedItem as CommandEntry)?.Id;
         var query = search.Text.Trim();
         var entries = catalog.Where(pair => pair.Key.Contains(query, StringComparison.OrdinalIgnoreCase)
             || pair.Value.Contains(query, StringComparison.OrdinalIgnoreCase)
@@ -989,7 +1013,8 @@ sealed partial class Editor : Form
         commands.BeginUpdate();
         commands.Items.Clear();
         commands.Items.AddRange(entries);
-        if (entries.Length > 0) commands.SelectedIndex = 0;
+        if (entries.Length > 0)
+            commands.SelectedIndex = Math.Max(0, Array.FindIndex(entries, entry => entry.Id == selectedId));
         commands.EndUpdate();
         count.Text = $"Команд  {entries.Length} / {catalog.Count}";
     }
