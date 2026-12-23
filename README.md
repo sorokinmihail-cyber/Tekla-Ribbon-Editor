@@ -1,6 +1,13 @@
 # Редактор ленты Tekla Structures
 
-Автономное приложение Windows. Для запуска нужен .NET 8 Desktop Runtime. Tekla Structures запускать не требуется.
+Редактор пользовательских лент Tekla Structures для Windows x64. Для работы не нужно запускать Tekla Structures.
+
+## Скачать и запустить
+
+1. Откройте [последний релиз](https://github.com/sorokinmihail-cyber/Tekla-Ribbon-Editor/releases/latest) и скачайте **Tekla-Ribbon-Editor-v…-win-x64.zip** из раздела **Assets**.
+2. Распакуйте весь архив в отдельную папку. Оставьте все файлы рядом с приложением.
+3. Запустите **RibbonEditor.exe**. Среда .NET входит в архив. Номер версии виден в заголовке окна.
+4. Если установка Tekla не найдена автоматически, нажмите **Папка TS…**. Штатные команды и значки загружаются из вашей установки.
 
 ## Папка установки Tekla Structures
 
@@ -66,6 +73,8 @@
 ## Сборка
 
 Установите .NET 8 SDK для Windows. Из корня репозитория выполните `dotnet build`. Исполняемый файл появится в `bin\Debug\net8.0-windows\RibbonEditor.exe`.
+
+Для выпуска новой версии измените `Version` в `RibbonEditor.csproj` в формате `MAJOR.MINOR.PATCH`. Запустите `.\Publish-Release.ps1` в PowerShell из корня проекта. Скрипт создаст автономный ZIP в `bin\releases` и выведет SHA-256. Для тега GitHub используйте тот же номер с префиксом `v`, например `v1.0.0`.
 
 - [Формат имён пользовательских лент и порядок их загрузки](https://support.tekla.com/doc/tekla-structures/2026/cus_add_custom_ribbons_using_firm_folder)
 - [Размещение отдельных вкладок](https://support.tekla.com/doc/tekla-structures/2026/cus_add_custom_tabs_using_firm_folder)

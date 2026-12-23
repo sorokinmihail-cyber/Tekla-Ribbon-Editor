@@ -320,7 +320,7 @@ sealed partial class Editor : Form
     private void Report(string message)
     {
         status.Text = message;
-        Text = "Редактор ленты Tekla Structures — " + (sourcePath == null ? "Новая лента" : Path.GetFileName(sourcePath)) + (dirty ? "  *" : "");
+        Text = $"Редактор ленты Tekla Structures v{Application.ProductVersion} — " + (sourcePath == null ? "Новая лента" : Path.GetFileName(sourcePath)) + (dirty ? "  *" : "");
     }
 
     private void MarkChanged(string description)
