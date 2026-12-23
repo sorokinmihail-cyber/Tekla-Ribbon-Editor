@@ -757,6 +757,18 @@ sealed partial class Editor : Form
         Render();
         // Keep the initial ordering even when the match changes the active tab.
         matchCycle = cycle;
+        RevealLocation(cycle.Matches[cycle.Index]);
+        var location = TabLabel(tab!);
+        if (entry != found)
+            foreach (var ancestor in entry.Ancestors().TakeWhile(e => e != tab).Reverse())
+                location += "  →  " + ButtonLabel(ancestor);
+        var counter = cycle.Matches.Length > 1 ? $"{cycle.Index + 1} из {cycle.Matches.Length}   •   " : "";
+        Report($"{counter}{location}  →  {command.Name}");
+    }
+
+    private void RevealLocation(CommandMatch match)
+    {
+        var (found, entry) = match;
         var header = tabs.Controls.Cast<Control>().FirstOrDefault(c => c.Tag == tab);
         if (header != null) tabs.ScrollControlIntoView(header);
         var target = canvas.Controls.OfType<ResizeButton>().FirstOrDefault(b => b.Element == found);
@@ -766,12 +778,6 @@ sealed partial class Editor : Form
             preview.AutoScrollPosition = new Point(x, Math.Max(0, target.Bottom - preview.ClientSize.Height));
             if (entry != found) RevealMenuPath(target, entry);
         }
-        var location = TabLabel(tab!);
-        if (entry != found)
-            foreach (var ancestor in entry.Ancestors().TakeWhile(e => e != tab).Reverse())
-                location += "  →  " + ButtonLabel(ancestor);
-        var counter = cycle.Matches.Length > 1 ? $"{cycle.Index + 1} из {cycle.Matches.Length}   •   " : "";
-        Report($"{counter}{location}  →  {command.Name}");
     }
 
     private void IndexCommands()

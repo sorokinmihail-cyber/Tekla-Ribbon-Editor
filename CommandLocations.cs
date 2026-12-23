@@ -38,9 +38,39 @@ sealed partial class Editor
                 BeginInvoke(() => GoToLocation(command, cycle)));
             row.DropDownItems.Add("Удалить с ленты…", null, (_, _) =>
                 BeginInvoke(() => ConfirmRemoval(command, match, label)));
+            row.DropDownItems.Add("Оставить только здесь", null, (_, _) =>
+                BeginInvoke(() => ConfirmKeepOnly(command, match))).Enabled = matches.Length > 1;
             locationsMenu.Items.Add(row);
         }
         locationsMenu.Show(position);
+    }
+
+    private void ConfirmKeepOnly(CommandEntry command, CommandMatch keep)
+    {
+        if (keep.Entry.Document != document || !occurrences.TryGetValue(command.Id, out var matches)
+            || matches.Count < 2 || !matches.Contains(keep)) return;
+        var message = $"Оставить команду «{command.Name}» только в этом месте?\n\n{LocationLabel(keep)}" +
+            $"\n\nДругих вхождений к удалению — {matches.Count - 1}. Пустые меню будут удалены.";
+        if (MessageBox.Show(this, message, "Оставить только здесь", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            KeepOnly(keep);
+    }
+
+    private void KeepOnly(CommandMatch keep)
+    {
+        var id = (string?)keep.Entry.Attribute("Command");
+        if (id == null || !occurrences.TryGetValue(id, out var matches) || !matches.Contains(keep) || matches.Count < 2)
+            return;
+
+        // Match by XML node: deleting earlier siblings changes the remaining menu positions.
+        foreach (var match in matches)
+            if (match.Entry != keep.Entry) RemoveEntryAndEmptyMenus(match, keep.Entry);
+
+        tab = keep.Button.Parent;
+        item = keep.Button;
+        MarkChanged();
+        RevealLocation(keep);
+        Report($"Удалено вхождений — {matches.Count - 1}. Осталось одно — {LocationLabel(keep)}");
     }
 
     private void ConfirmRemoval(CommandEntry command, CommandMatch match, string label)
@@ -73,6 +103,17 @@ sealed partial class Editor
 
     private void RemoveLocation(CommandMatch match)
     {
+        if (match.Entry.Document != document) return;
+        var id = (string)match.Entry.Attribute("Command")!;
+        RemoveEntryAndEmptyMenus(match);
+        if (item?.Document != document) item = null;
+        MarkChanged();
+        var remaining = occurrences.GetValueOrDefault(id)?.Count ?? 0;
+        Report($"Команда удалена из выбранного места. Осталось на ленте — {remaining}");
+    }
+
+    private void RemoveEntryAndEmptyMenus(CommandMatch match, XElement? keep = null)
+    {
         var (button, entry) = match;
         if (entry.Document != document) return;
         var id = (string)entry.Attribute("Command")!;
@@ -83,7 +124,8 @@ sealed partial class Editor
             var parent = current.Parent!;
             var hasChildren = current.Elements().Any(e => e.Name != "Separator");
             var primary = (string?)current.Attribute("Command");
-            if (primary == id && !current.Descendants().Any(e => (string?)e.Attribute("Command") == id))
+            if (current != keep && primary == id &&
+                (current == entry || !current.Descendants().Any(e => (string?)e.Attribute("Command") == id)))
             {
                 var caption = ButtonLabel(current);
                 current.SetAttributeValue("Command", null);
@@ -111,9 +153,5 @@ sealed partial class Editor
             }
             current = parent;
         }
-        if (item?.Document != document) item = null;
-        MarkChanged();
-        var remaining = occurrences.GetValueOrDefault(id)?.Count ?? 0;
-        Report($"Команда удалена из выбранного места. Осталось на ленте — {remaining}");
     }
 }
