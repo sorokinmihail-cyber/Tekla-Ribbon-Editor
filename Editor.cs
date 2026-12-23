@@ -36,6 +36,9 @@ sealed partial class Editor : Form
     private XDocument document = RibbonFile.Blank("Моя вкладка");
     private XElement? tab;
     private XElement? item;
+    private sealed record CommandMatch(XElement Button, XElement Entry);
+    private sealed record MatchCycle(string Id, CommandMatch[] Matches, int Index);
+    private MatchCycle? matchCycle;
     private string? sourcePath;
     private bool dirty;
     private string? suggestedName;
@@ -139,6 +142,7 @@ sealed partial class Editor : Form
                 "false", StringComparison.OrdinalIgnoreCase));
         highlightRibbon.CheckedChanged += (_, _) =>
         {
+            matchCycle = null;
             if (!highlightRibbon.Checked && menu.Visible) menu.Close();
             TryFile(() =>
             {
@@ -154,7 +158,13 @@ sealed partial class Editor : Form
             tips.Dispose();
             visuals.Dispose();
         };
-        commands.DoubleClick += (_, _) => AddSelected();
+        commands.DoubleClick += (_, _) =>
+        {
+            // Windows sends a double-click instead of the second click for quick repeats.
+            if (matchCycle is { Matches.Length: > 1 } cycle && commands.SelectedItem is CommandEntry entry && entry.Id == cycle.Id)
+                LocateCommand();
+            else AddSelected();
+        };
         // Navigate only on user input. Filtering and drag initiation also select list rows.
         commands.MouseClick += (_, e) =>
         {
@@ -381,6 +391,7 @@ sealed partial class Editor : Form
 
     private void Render()
     {
+        matchCycle = null;
         Rebuild(tabs, () =>
         {
             var sections = document.Root?.Name.LocalName == "Tab" ? [document.Root]
@@ -676,36 +687,60 @@ sealed partial class Editor : Form
     {
         if (!highlightRibbon.Checked || commands.SelectedItem is not CommandEntry command || document.Root == null) return;
         if (menu.Visible) menu.Close();
-        var sections = document.Root.Name == "Tab" ? new[] { document.Root } :
-            document.Root.Elements().Where(e => e.Name.LocalName is "Tab" or "StaticTab" or "QuickAccessToolbar");
-        bool Matches(XElement node) => (string?)node.Attribute("Command") == command.Id;
-        var found = sections.OrderByDescending(section => section == tab)
-            .SelectMany(section => section.Elements().Where(RibbonFile.IsItem))
-            .Where(button => Matches(button) || button.Descendants().Any(Matches))
-            .OrderByDescending(Matches)
-            .FirstOrDefault();
-        if (found == null)
+        var cycle = matchCycle;
+        if (cycle == null || cycle.Id != command.Id)
+        {
+            var matches = FindMatches(document.Root, command.Id).ToArray();
+            cycle = new MatchCycle(command.Id, matches, 0);
+        }
+        else
+        {
+            cycle = cycle with { Index = (cycle.Index + 1) % cycle.Matches.Length };
+        }
+        if (cycle.Matches.Length == 0)
         {
             if (item != null) SelectItem(null);
             Report($"Команды «{command.Name}» на ленте нет");
             return;
         }
+        var (found, entry) = cycle.Matches[cycle.Index];
         tab = found.Parent;
         item = found;
         Render();
+        // Keep the initial ordering even when the match changes the active tab.
+        matchCycle = cycle;
         var header = tabs.Controls.Cast<Control>().FirstOrDefault(c => c.Tag == tab);
         if (header != null) tabs.ScrollControlIntoView(header);
         var target = canvas.Controls.OfType<ResizeButton>().FirstOrDefault(b => b.Element == found);
-        var nested = found.Descendants().FirstOrDefault(Matches);
         if (target != null)
         {
             var x = Math.Max(0, target.Left - Math.Max(0, preview.ClientSize.Width - target.Width) / 2);
             preview.AutoScrollPosition = new Point(x, Math.Max(0, target.Bottom - preview.ClientSize.Height));
-            if (nested != null) RevealMenuPath(target, nested);
+            if (entry != found) RevealMenuPath(target, entry);
         }
         var location = TabLabel(tab!);
-        if (nested != null) location += "  →  " + ButtonLabel(found);
-        Report($"{location}  →  {command.Name}");
+        if (entry != found)
+            foreach (var ancestor in entry.Ancestors().TakeWhile(e => e != tab).Reverse())
+                location += "  →  " + ButtonLabel(ancestor);
+        var counter = cycle.Matches.Length > 1 ? $"{cycle.Index + 1} из {cycle.Matches.Length}   •   " : "";
+        Report($"{counter}{location}  →  {command.Name}");
+    }
+
+    private IEnumerable<CommandMatch> FindMatches(XElement root, string id)
+    {
+        var sections = root.Name == "Tab" ? new[] { root } :
+            root.Elements().Where(e => e.Name.LocalName is "Tab" or "StaticTab" or "QuickAccessToolbar");
+        bool Matches(XElement node) => (string?)node.Attribute("Command") == id;
+        var buttons = sections.OrderByDescending(section => section == tab)
+            .SelectMany(section => section.Elements().Where(RibbonFile.IsItem))
+            .OrderByDescending(Matches);
+        foreach (var button in buttons)
+        {
+            // A split button often repeats its default command in the menu.
+            var entries = button.Descendants().Where(Matches).ToArray();
+            if (entries.Length == 0 && Matches(button)) yield return new CommandMatch(button, button);
+            foreach (var entry in entries) yield return new CommandMatch(button, entry);
+        }
     }
 
     private void SelectCommand(XElement button)
@@ -1118,6 +1153,7 @@ sealed partial class Editor : Form
 
     private void FilterCatalog()
     {
+        matchCycle = null;
         var selectedId = (commands.SelectedItem as CommandEntry)?.Id;
         var query = search.Text.Trim();
         var entries = catalog.Where(pair => pair.Key.Contains(query, StringComparison.OrdinalIgnoreCase)
