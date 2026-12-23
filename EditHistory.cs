@@ -19,7 +19,54 @@ sealed partial class Editor
     {
         private int highlighted;
 
+        public string Verb { get; set; } = "";
+
         public HistoryMenu() => Renderer = new RangeRenderer(this);
+
+        private int FooterHeight => Font.Height + LogicalToDeviceUnits(12);
+        protected override Padding DefaultPadding => base.DefaultPadding with
+        {
+            Bottom = base.DefaultPadding.Bottom + FooterHeight
+        };
+
+        public override Rectangle DisplayRectangle
+        {
+            get
+            {
+                var area = base.DisplayRectangle;
+                // With scroll arrows WinForms replaces the bottom padding with the arrow height.
+                if (area.Top > Padding.Top) area.Height = Math.Max(0, area.Height - FooterHeight);
+                return area;
+            }
+        }
+
+        private string FooterText
+        {
+            get
+            {
+                if (highlighted == 0) return "Выберите действие";
+                string noun = (highlighted % 100) switch
+                {
+                    >= 11 and <= 14 => "действий",
+                    _ when highlighted % 10 == 1 => "действие",
+                    _ when highlighted % 10 is 2 or 3 or 4 => "действия",
+                    _ => "действий"
+                };
+                return $"{Verb} {highlighted} {noun}";
+            }
+        }
+
+        private Rectangle FooterBounds => new(1, DisplayRectangle.Bottom, ClientSize.Width - 2, FooterHeight);
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var footer = FooterBounds;
+            e.Graphics.FillRectangle(SystemBrushes.Control, footer);
+            e.Graphics.DrawLine(SystemPens.ControlDark, footer.Left, footer.Top, footer.Right - 1, footer.Top);
+            TextRenderer.DrawText(e.Graphics, FooterText, Font, footer, SystemColors.ControlText,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
 
         private void Highlight(ToolStripItem? row)
         {
@@ -30,8 +77,24 @@ sealed partial class Editor
             Invalidate();
         }
 
+        // Scrolled items can still receive clicks outside the visible list.
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (!FooterBounds.Contains(e.Location)) base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (!FooterBounds.Contains(e.Location)) base.OnMouseUp(e);
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (FooterBounds.Contains(e.Location))
+            {
+                Highlight(null);
+                return;
+            }
             base.OnMouseMove(e);
             Highlight(GetItemAt(e.Location));
         }
@@ -39,7 +102,7 @@ sealed partial class Editor
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            Highlight(GetItemAt(e.Location));
+            Highlight(FooterBounds.Contains(e.Location) ? null : GetItemAt(e.Location));
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -104,6 +167,7 @@ sealed partial class Editor
         int count = direction < 0 ? position : history.Count - position - 1;
         if (count == 0) return;
         var verb = direction < 0 ? "Отменить" : "Повторить";
+        historyMenu.Verb = verb;
         historyMenu.Items.Add(new ToolStripMenuItem($"{verb} до выбранной строки включительно") { Enabled = false });
         for (int step = 1; step <= count; step++)
         {
