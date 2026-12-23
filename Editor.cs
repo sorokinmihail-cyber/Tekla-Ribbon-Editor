@@ -69,7 +69,7 @@ sealed partial class Editor : Form
         var toolbar = Bar();
         toolbar.Controls.AddRange([
             Action("Новая", NewRibbon), Action("Открыть XML", OpenFile), Action("Ленты Tekla", OpenInstalled),
-            Action("+ Меню", NewMenu), Action("Экспорт XML", Export), Action("Экспорт вкладки", ExportTab), versions,
+            Action("Экспорт XML", Export), Action("Экспорт вкладки", ExportTab), versions,
             Action("Папка TS…", ChooseInstallation)
         ]);
         layout.Controls.Add(toolbar, 0, 1);
@@ -100,14 +100,16 @@ sealed partial class Editor : Form
         var library = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = new Padding(0, 0, 16, 0) };
         foreach (var h in new[] { 32, 34, 25 }) library.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
         library.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        library.RowStyles.Add(new RowStyle(SizeType.Absolute, 41));
+        library.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         library.Controls.Add(Heading("Каталог команд"));
         library.Controls.Add(search);
         library.Controls.Add(count);
         library.Controls.Add(commands);
         var add = Bar();
         add.Padding = Padding.Empty;
-        add.Controls.AddRange([Action("Добавить", AddSelected), Action("По ID…", AddManual),
+        add.AutoSize = true;
+        add.WrapContents = true;
+        add.Controls.AddRange([Action("Добавить", AddSelected), Action("+ Меню", NewMenu), Action("По ID…", AddManual),
             Action("Разделитель", AddSeparator), Action("Импорт каталога…", ImportCatalog)]);
         library.Controls.Add(add);
         panes.Controls.Add(library, 0, 0);
