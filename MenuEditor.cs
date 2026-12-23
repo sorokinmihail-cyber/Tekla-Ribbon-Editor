@@ -160,14 +160,7 @@ sealed partial class Editor
         {
             var index = entries.SelectedIndex;
             if (Selected() is not { } child) return;
-            var bounds = RibbonFile.Bounds(child);
-            child.Remove();
-            foreach (var next in draft.Elements())
-            {
-                var other = RibbonFile.Bounds(next);
-                if (other.X == bounds.X && other.Width == bounds.Width && other.Top >= bounds.Bottom)
-                    next.SetAttributeValue("Y", other.Y - bounds.Height);
-            }
+            RemoveMenuChild(child);
             RefreshEntries(index);
         }
         void RenameEntry()

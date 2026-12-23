@@ -34,6 +34,7 @@ sealed partial class Editor : Form
         AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2 };
     private readonly ToolTip tips = new();
     private readonly ContextMenuStrip menu = new() { ImageScalingSize = new Size(24, 24) };
+    private readonly ContextMenuStrip locationsMenu = new() { ShowImageMargin = false };
     private readonly Panel fixedTools = new() { Dock = DockStyle.Left, BackColor = Color.White };
     private readonly Panel quickTools = new() { Dock = DockStyle.Right, BackColor = Color.White, Width = 0 };
     private readonly Dictionary<string, string> catalog = new(StringComparer.Ordinal);
@@ -167,12 +168,14 @@ sealed partial class Editor : Form
         FormClosed += (_, _) =>
         {
             menu.Dispose();
+            locationsMenu.Dispose();
             ClearCustomIcons();
             tips.Dispose();
             visuals.Dispose();
         };
-        commands.DoubleClick += (_, _) =>
+        commands.MouseDoubleClick += (_, e) =>
         {
+            if (e.Button != MouseButtons.Left || commands.IndexFromPoint(e.Location) < 0) return;
             // Windows sends a double-click instead of the second click for quick repeats.
             if (matchCycle is { Matches.Length: > 1 } cycle && commands.SelectedItem is CommandEntry entry && entry.Id == cycle.Id)
                 LocateCommand();
@@ -192,9 +195,15 @@ sealed partial class Editor : Form
         commands.MouseDown += (_, e) =>
         {
             var index = commands.IndexFromPoint(e.Location);
-            if (index < 0 || e.Button != MouseButtons.Left) return;
+            if (index < 0 || e.Button is not (MouseButtons.Left or MouseButtons.Right)) return;
             commands.SelectedIndex = index;
             dragOrigin = e.Location;
+        };
+        commands.MouseUp += (_, e) =>
+        {
+            var index = commands.IndexFromPoint(e.Location);
+            if (e.Button == MouseButtons.Right && index >= 0 && index == commands.SelectedIndex)
+                ShowLocations((CommandEntry)commands.Items[index], commands.PointToScreen(e.Location));
         };
         commands.MouseMove += (_, e) =>
         {
@@ -709,6 +718,14 @@ sealed partial class Editor : Form
         if (selected != null) SelectCommand(selected);
     }
 
+    private CommandMatch[] LocationsFor(string id)
+    {
+        if (matchCycle?.Id == id) return matchCycle.Matches;
+        if (!occurrences.TryGetValue(id, out var locations)) return [];
+        return locations.OrderByDescending(m => (string?)m.Button.Attribute("Command") == id)
+            .ThenByDescending(m => m.Button.Parent == tab).ToArray();
+    }
+
     private void LocateCommand()
     {
         if (!highlightRibbon.Checked || commands.SelectedItem is not CommandEntry command || document.Root == null) return;
@@ -716,11 +733,7 @@ sealed partial class Editor : Form
         var cycle = matchCycle;
         if (cycle == null || cycle.Id != command.Id)
         {
-            var matches = occurrences.TryGetValue(command.Id, out var locations)
-                ? locations.OrderByDescending(m => (string?)m.Button.Attribute("Command") == command.Id)
-                    .ThenByDescending(m => m.Button.Parent == tab).ToArray()
-                : Array.Empty<CommandMatch>();
-            cycle = new MatchCycle(command.Id, matches, 0);
+            cycle = new MatchCycle(command.Id, LocationsFor(command.Id), 0);
         }
         else
         {
@@ -732,7 +745,13 @@ sealed partial class Editor : Form
             Report($"Команды «{command.Name}» на ленте нет");
             return;
         }
+        GoToLocation(command, cycle);
+    }
+
+    private void GoToLocation(CommandEntry command, MatchCycle cycle)
+    {
         var (found, entry) = cycle.Matches[cycle.Index];
+        if (entry.Document != document) return;
         tab = found.Parent;
         item = found;
         Render();

@@ -1,0 +1,119 @@
+using System.Xml.Linq;
+
+namespace RibbonEditor;
+
+sealed partial class Editor
+{
+    private string LocationLabel(CommandMatch match)
+    {
+        var (button, entry) = match;
+        var section = button.Parent!;
+        var path = new List<string> { TabLabel(section) };
+        foreach (var node in entry.AncestorsAndSelf().TakeWhile(n => n != section).Reverse())
+        {
+            var caption = ButtonLabel(node);
+            if (node != button) caption = $"{node.ElementsBeforeSelf().Count() + 1}. {caption}";
+            path.Add(caption);
+        }
+        var box = RibbonFile.Bounds(button);
+        return $"{string.Join("  →  ", path)}     (X {box.X}, Y {box.Y})";
+    }
+
+    private void ShowLocations(CommandEntry command, Point position)
+    {
+        if (menu.Visible) menu.Close();
+        if (locationsMenu.Visible) locationsMenu.Close();
+        while (locationsMenu.Items.Count > 0) locationsMenu.Items[0].Dispose();
+        var matches = LocationsFor(command.Id);
+        var title = matches.Length == 0 ? "Команды нет на ленте" : $"На ленте   •   {matches.Length}";
+        locationsMenu.Items.Add(new ToolStripMenuItem(title) { Enabled = false });
+        for (int index = 0; index < matches.Length; index++)
+        {
+            var match = matches[index];
+            var cycle = new MatchCycle(command.Id, matches, index);
+            var label = LocationLabel(match);
+            var row = new ToolStripMenuItem($"{index + 1}.   {label.Replace("&", "&&")}")
+                { Padding = new Padding(4, 5, 4, 5) };
+            row.DropDownItems.Add("Перейти к кнопке", null, (_, _) =>
+                BeginInvoke(() => GoToLocation(command, cycle)));
+            row.DropDownItems.Add("Удалить с ленты…", null, (_, _) =>
+                BeginInvoke(() => ConfirmRemoval(command, match, label)));
+            locationsMenu.Items.Add(row);
+        }
+        locationsMenu.Show(position);
+    }
+
+    private void ConfirmRemoval(CommandEntry command, CommandMatch match, string label)
+    {
+        if (match.Entry.Document != document) return;
+        var message = $"Удалить команду «{command.Name}» из выбранного места?\n\n{label}";
+        if (match.Button.HasElements)
+        {
+            if ((string?)match.Button.Attribute("Command") == command.Id)
+                message += "\n\nКоманда назначена также основной кнопке. Остальные пункты сохранятся в меню.";
+            message += "\nПустые меню будут удалены.";
+        }
+        if (MessageBox.Show(this, message, "Удаление с ленты", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            RemoveLocation(match);
+    }
+
+    private static void RemoveMenuChild(XElement child)
+    {
+        var parent = child.Parent!;
+        var bounds = RibbonFile.Bounds(child);
+        child.Remove();
+        foreach (var next in parent.Elements().Where(RibbonFile.IsItem))
+        {
+            var other = RibbonFile.Bounds(next);
+            if (other.X == bounds.X && other.Width == bounds.Width && other.Top >= bounds.Bottom)
+                next.SetAttributeValue("Y", other.Y - bounds.Height);
+        }
+    }
+
+    private void RemoveLocation(CommandMatch match)
+    {
+        var (button, entry) = match;
+        if (entry.Document != document) return;
+        var id = (string)entry.Attribute("Command")!;
+        var section = button.Parent!;
+        var current = entry;
+        while (current != section)
+        {
+            var parent = current.Parent!;
+            var hasChildren = current.Elements().Any(e => e.Name != "Separator");
+            var primary = (string?)current.Attribute("Command");
+            if (primary == id && !current.Descendants().Any(e => (string?)e.Attribute("Command") == id))
+            {
+                var caption = ButtonLabel(current);
+                current.SetAttributeValue("Command", null);
+                if (hasChildren)
+                {
+                    current.Name = "DropdownButton";
+                    current.SetAttributeValue("Text", caption);
+                    current.SetAttributeValue("ShowText", true);
+                    if (((string?)current.Attribute("Icon"))?.StartsWith("command:") == true)
+                    {
+                        current.SetAttributeValue("Icon", null);
+                        current.SetAttributeValue("ShowIcon", false);
+                    }
+                }
+            }
+            if (!hasChildren)
+            {
+                if (current.Attribute("Command") != null)
+                {
+                    current.Elements("Separator").Remove();
+                    current.Name = "SimpleButton";
+                }
+                else if (parent == section) current.Remove();
+                else RemoveMenuChild(current);
+            }
+            current = parent;
+        }
+        if (item?.Document != document) item = null;
+        MarkChanged();
+        var remaining = occurrences.GetValueOrDefault(id)?.Count ?? 0;
+        Report($"Команда удалена из выбранного места. Осталось на ленте — {remaining}");
+    }
+}
