@@ -5,12 +5,15 @@ namespace RibbonEditor;
 sealed partial class Editor
 {
     private const int UndoLimit = 100;
-    private sealed record Revision(XDocument Xml, int Section, int Item);
+    private sealed record Revision(XDocument Xml, int Section, int Item, string Description);
     private readonly List<Revision> history = [];
     private int position;
     private XDocument? savedXml;
     private readonly Button undoButton = new();
     private readonly Button redoButton = new();
+    private readonly Button undoList = new();
+    private readonly Button redoList = new();
+    private readonly ContextMenuStrip historyMenu = new() { ShowImageMargin = false };
 
     private Control HistoryBar()
     {
@@ -19,12 +22,45 @@ sealed partial class Editor
             Dock = DockStyle.Right, AutoSize = true, WrapContents = false,
             BackColor = Navy, Padding = new Padding(0, 2, 6, 0)
         };
-        bar.Controls.Add(Action("Отменить", () => StepHistory(-1), undoButton));
-        bar.Controls.Add(Action("Повторить", () => StepHistory(1), redoButton));
-        tips.SetToolTip(undoButton, "Отменить изменение ленты (Ctrl+Z)");
-        tips.SetToolTip(redoButton, "Повторить изменение ленты (Ctrl+Y)");
+        void AddPair(string title, string shortcut, Button button, Button arrow, int direction)
+        {
+            bar.Controls.Add(Action(title, () => StepHistory(direction), button));
+            bar.Controls.Add(Action("▼", () => ShowHistory(arrow, direction), arrow));
+            button.Margin = new Padding(3, 3, 0, 3);
+            arrow.Margin = new Padding(0, 3, 3, 3);
+            arrow.AutoSize = false;
+            arrow.Size = new Size(26, button.PreferredSize.Height);
+            arrow.AccessibleName = title + " несколько действий";
+            tips.SetToolTip(button, $"{title} изменение ленты ({shortcut})");
+            tips.SetToolTip(arrow, arrow.AccessibleName);
+        }
+        AddPair("Отменить", "Ctrl+Z", undoButton, undoList, -1);
+        AddPair("Повторить", "Ctrl+Y", redoButton, redoList, 1);
         return bar;
     }
+
+    private void ShowHistory(Button arrow, int direction)
+    {
+        while (historyMenu.Items.Count > 0) historyMenu.Items[0].Dispose();
+        int count = direction < 0 ? position : history.Count - position - 1;
+        if (count == 0) return;
+        var verb = direction < 0 ? "Отменить" : "Повторить";
+        historyMenu.Items.Add(new ToolStripMenuItem($"{verb} до выбранной строки включительно") { Enabled = false });
+        for (int step = 1; step <= count; step++)
+        {
+            int delta = direction * step;
+            // Each description belongs to the transition into its revision.
+            var revision = history[position + delta + (direction < 0 ? 1 : 0)];
+            var text = revision.Description.ReplaceLineEndings(" ").Trim();
+            var caption = text.Length > 72 ? text[..71] + "…" : text;
+            historyMenu.Items.Add(new ToolStripMenuItem($"{step}.  {caption.Replace("&", "&&")}", null,
+                (_, _) => StepHistory(delta)) { ToolTipText = text });
+        }
+        historyMenu.Show(arrow, new Point(arrow.Width, arrow.Height), ToolStripDropDownDirection.BelowLeft);
+    }
+
+    private string HistoryLabel(XElement element) =>
+        element.Name == "Separator" ? "разделитель" : $"«{ButtonLabel(element)}»";
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
@@ -40,7 +76,7 @@ sealed partial class Editor
 
     private static int IndexOf(XElement? element) => element?.ElementsBeforeSelf().Count() ?? -1;
 
-    private Revision Snapshot() => new(new XDocument(document), IndexOf(tab), IndexOf(item));
+    private Revision Snapshot(string description) => new(new XDocument(document), IndexOf(tab), IndexOf(item), description);
 
     // Navigation is free. Capture the selection just before the first mutation of an edit.
     private void RememberSelection(object? sender, XObjectChangeEventArgs e)
@@ -52,7 +88,7 @@ sealed partial class Editor
     private void ResetHistory()
     {
         history.Clear();
-        history.Add(Snapshot());
+        history.Add(Snapshot(""));
         position = 0;
         savedXml = dirty ? null : history[0].Xml;
         UpdateHistory();
@@ -69,16 +105,17 @@ sealed partial class Editor
         document.Changing -= RememberSelection;
         document.Changing += RememberSelection;
         dirty = history[position].Xml != savedXml;
-        undoButton.Enabled = position > 0;
-        redoButton.Enabled = position + 1 < history.Count;
+        historyMenu.Close();
+        undoList.Enabled = undoButton.Enabled = position > 0;
+        redoList.Enabled = redoButton.Enabled = position + 1 < history.Count;
     }
 
-    private void RecordEdit()
+    private void RecordEdit(string description)
     {
         if (!XNode.DeepEquals(document, history[position].Xml))
         {
             history.RemoveRange(position + 1, history.Count - position - 1);
-            history.Add(Snapshot());
+            history.Add(Snapshot(description));
             if (history.Count > UndoLimit + 1) history.RemoveAt(0);
             position = history.Count - 1;
         }
@@ -99,7 +136,7 @@ sealed partial class Editor
         tab = root.Name.LocalName == "Tab" ? root : root.Elements().ElementAtOrDefault(state.Section);
         item = tab?.Elements().ElementAtOrDefault(state.Item);
         UpdateHistory();
-        RefreshAfterEdit(delta < 0 ? "Изменение отменено" : "Изменение повторено");
+        RefreshAfterEdit(delta < 0 ? $"Отменено действий — {-delta}" : $"Повторено действий — {delta}");
         if (item != null) RevealLocation(new CommandMatch(item, item));
     }
 }

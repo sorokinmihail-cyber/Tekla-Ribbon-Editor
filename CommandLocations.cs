@@ -68,7 +68,7 @@ sealed partial class Editor
 
         tab = keep.Button.Parent;
         item = keep.Button;
-        MarkChanged();
+        MarkChanged($"Удалить дубликаты «{catalog.GetValueOrDefault(id, id)}»");
         RevealLocation(keep);
         Report($"Удалено вхождений — {matches.Count - 1}. Осталось одно — {LocationLabel(keep)}");
     }
@@ -107,7 +107,7 @@ sealed partial class Editor
         var id = (string)match.Entry.Attribute("Command")!;
         RemoveEntryAndEmptyMenus(match);
         if (item?.Document != document) item = null;
-        MarkChanged();
+        MarkChanged($"Удалить команду «{catalog.GetValueOrDefault(id, id)}»");
         var remaining = occurrences.GetValueOrDefault(id)?.Count ?? 0;
         Report($"Команда удалена из выбранного места. Осталось на ленте — {remaining}");
     }

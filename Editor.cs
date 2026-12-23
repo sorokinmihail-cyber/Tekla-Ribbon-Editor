@@ -170,6 +170,7 @@ sealed partial class Editor : Form
         {
             menu.Dispose();
             locationsMenu.Dispose();
+            historyMenu.Dispose();
             ClearCustomIcons();
             tips.Dispose();
             visuals.Dispose();
@@ -322,9 +323,9 @@ sealed partial class Editor : Form
         Text = "Редактор ленты Tekla Structures — " + (sourcePath == null ? "Новая лента" : Path.GetFileName(sourcePath)) + (dirty ? "  *" : "");
     }
 
-    private void MarkChanged()
+    private void MarkChanged(string description)
     {
-        RecordEdit();
+        RecordEdit(description);
         RefreshAfterEdit(dirty ? "Есть несохранённые изменения" : "Нет несохранённых изменений");
     }
 
@@ -524,7 +525,7 @@ sealed partial class Editor : Form
         tab = RibbonFile.Tab(name);
         document.Root!.Add(tab);
         item = null;
-        MarkChanged();
+        MarkChanged($"Добавить вкладку «{name}»");
     }
 
     private void DrawCatalogRow(object? sender, DrawItemEventArgs e)
@@ -951,14 +952,15 @@ sealed partial class Editor : Form
         else return;
 
         foreach (var (other, x) in plan.Positions) other.SetAttributeValue("X", x);
-        if (element.Parent != null) element.Remove();
+        bool isMove = element.Parent != null;
+        if (isMove) element.Remove();
         RibbonFile.Place(element, plan.Bounds);
         var next = tab.Elements().Where(RibbonFile.IsItem)
             .FirstOrDefault(child => RibbonFile.Bounds(child).X > plan.Bounds.X);
         if (next == null) tab.Add(element);
         else next.AddBeforeSelf(element);
         item = element;
-        MarkChanged();
+        MarkChanged((isMove ? "Переместить " : "Добавить ") + HistoryLabel(element));
     }
 
     private void AddSelected()
@@ -1001,7 +1003,7 @@ sealed partial class Editor : Form
         RibbonFile.Place(element, bounds);
         tab.Add(element);
         item = element;
-        MarkChanged();
+        MarkChanged("Добавить " + HistoryLabel(element));
         if (canvas.Controls.Count > 0) preview.ScrollControlIntoView(canvas.Controls[^1]);
     }
 
@@ -1050,7 +1052,7 @@ sealed partial class Editor : Form
             if (string.IsNullOrWhiteSpace(title.Text)) { Report("Введите заголовок вкладки."); return; }
             if (title.Text.Trim() != initialTitle) section.SetAttributeValue("Header", title.Text.Trim());
             section.SetAttributeValue("IsCollapsed", collapsed.Checked ? "true" : "false");
-            MarkChanged();
+            MarkChanged($"Изменить вкладку «{initialTitle}»");
         }));
         if (section.Parent != null)
         {
@@ -1061,7 +1063,7 @@ sealed partial class Editor : Form
                 if (!ConfirmDelete(TabLabel(section))) return;
                 tab = section.ElementsAfterSelf("Tab").FirstOrDefault() ?? section.ElementsBeforeSelf("Tab").LastOrDefault();
                 section.Remove();
-                MarkChanged();
+                MarkChanged($"Удалить вкладку «{TabLabel(section)}»");
             }));
         }
         Row("", actions);
@@ -1074,7 +1076,7 @@ sealed partial class Editor : Form
         section.Remove();
         if (left) neighbor.AddBeforeSelf(section);
         else neighbor.AddAfterSelf(section);
-        MarkChanged();
+        MarkChanged($"Переместить вкладку «{TabLabel(section)}» " + (left ? "влево" : "вправо"));
     }
 
     private bool ConfirmDelete(string name) => MessageBox.Show(this, $"Удалить «{name}»?", "Удаление",
@@ -1088,7 +1090,7 @@ sealed partial class Editor : Form
                 () => EditMenu(element)));
             Row("Оформление", Action("Выбрать значок…", () =>
             {
-                if (ChooseIcon(element)) MarkChanged();
+                if (ChooseIcon(element)) MarkChanged("Изменить значок — " + HistoryLabel(element));
             }));
         }
         var fields = new Dictionary<string, TextBox>();
@@ -1131,7 +1133,7 @@ sealed partial class Editor : Form
                 if (!ConfirmDelete((string?)element.Attribute("Command") ?? element.Name.LocalName)) return;
                 element.Remove();
                 item = null;
-                MarkChanged();
+                MarkChanged("Удалить " + HistoryLabel(element));
             })]);
         Row("", actions);
     }
@@ -1163,7 +1165,7 @@ sealed partial class Editor : Form
             var value = field.Text.Trim();
             element.SetAttributeValue(key, value.Length == 0 ? null : value);
         }
-        MarkChanged();
+        MarkChanged("Изменить свойства — " + HistoryLabel(element));
     }
 
     private string? Ask(string title, string hint, string initial)

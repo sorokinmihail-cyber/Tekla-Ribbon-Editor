@@ -338,7 +338,7 @@ sealed partial class Editor
             tab = original.Parent;
             original.ReplaceWith(draft);
             item = draft;
-            MarkChanged();
+            MarkChanged("Изменить меню " + HistoryLabel(draft));
         }
     }
 }

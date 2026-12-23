@@ -78,7 +78,7 @@ sealed partial class Editor
             foreach (var (child, rect) in plan)
                 if (rect != RibbonFile.Bounds(child)) RibbonFile.Place(child, rect);
             owner.item = element;
-            owner.MarkChanged();
+            owner.MarkChanged("Изменить размер — " + owner.HistoryLabel(element));
         }
 
         protected override void OnMouseCaptureChanged(EventArgs e)
