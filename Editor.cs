@@ -13,8 +13,12 @@ sealed partial class Editor : Form
     private const string CommandDrag = "RibbonEditor.CommandId";
     private const string ItemDrag = "RibbonEditor.MoveItem";
     private readonly ComboBox versions = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 107 };
-    private static readonly string InstallSetting = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TeklaRibbonEditor", "install.txt");
+    private static readonly string SettingsFolder = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TeklaRibbonEditor");
+    private static readonly string InstallSetting = Path.Combine(SettingsFolder, "install.txt");
+    private static readonly string HighlightSetting = Path.Combine(SettingsFolder, "highlight.txt");
+    private readonly CheckBox highlightRibbon = new() { Text = "Подсвечивать на ленте", AutoSize = true,
+        Dock = DockStyle.Right, Checked = true };
     private readonly FlowLayoutPanel tabs = new() { Dock = DockStyle.Fill, AutoScroll = true, WrapContents = false };
     private readonly Panel preview = new() { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.FromArgb(248, 250, 252) };
     private readonly Panel canvas = new() { Location = new(0, 0), AllowDrop = true, BackColor = Color.FromArgb(248, 250, 252) };
@@ -104,7 +108,10 @@ sealed partial class Editor : Form
         library.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         library.Controls.Add(Heading("Каталог команд"));
         library.Controls.Add(search);
-        library.Controls.Add(count);
+        var catalogOptions = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        catalogOptions.Controls.Add(count);
+        catalogOptions.Controls.Add(highlightRibbon);
+        library.Controls.Add(catalogOptions);
         library.Controls.Add(commands);
         var add = Bar();
         add.Padding = Padding.Empty;
@@ -127,6 +134,18 @@ sealed partial class Editor : Form
         status.Padding = new Padding(12, 0, 0, 0);
         layout.Controls.Add(status, 0, 5);
         search.TextChanged += (_, _) => FilterCatalog();
+        if (File.Exists(HighlightSetting))
+            TryFile(() => highlightRibbon.Checked = !string.Equals(File.ReadAllText(HighlightSetting).Trim(),
+                "false", StringComparison.OrdinalIgnoreCase));
+        highlightRibbon.CheckedChanged += (_, _) =>
+        {
+            if (!highlightRibbon.Checked && menu.Visible) menu.Close();
+            TryFile(() =>
+            {
+                Directory.CreateDirectory(SettingsFolder);
+                File.WriteAllText(HighlightSetting, highlightRibbon.Checked.ToString());
+            });
+        };
         commands.DrawItem += DrawCatalogRow;
         FormClosed += (_, _) =>
         {
@@ -214,7 +233,7 @@ sealed partial class Editor : Form
                     "Не найдены ресурсы Tekla", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            Directory.CreateDirectory(Path.GetDirectoryName(InstallSetting)!);
+            Directory.CreateDirectory(SettingsFolder);
             File.WriteAllText(InstallSetting, version.Install);
             SetInstallations(version);
         });
@@ -550,6 +569,7 @@ sealed partial class Editor : Form
                 if (child.Name == "Separator") { items.Add(new ToolStripSeparator()); continue; }
                 var option = new ToolStripMenuItem(ButtonLabel(child).Replace("&", "&&"), ButtonImage(child, false))
                 {
+                    Tag = child,
                     Padding = new Padding(3, 5, 8, 5),
                     ToolTipText = (string?)child.Attribute("Command") ?? ""
                 };
@@ -567,6 +587,23 @@ sealed partial class Editor : Form
         menu.Items.Add("Изменить меню…", null, (_, _) =>
             BeginInvoke(() => EditMenu(element)));
         menu.Show(location);
+    }
+
+    private void RevealMenuPath(ResizeButton button, XElement command)
+    {
+        ShowMenu(button.Element, button.PointToScreen(new Point(0, button.Height)));
+        var items = menu.Items;
+        foreach (var node in command.AncestorsAndSelf().TakeWhile(e => e != button.Element).Reverse())
+        {
+            var option = items.OfType<ToolStripMenuItem>().FirstOrDefault(entry => entry.Tag == node);
+            if (option == null) return;
+            option.BackColor = Color.FromArgb(201, 224, 250);
+            option.ForeColor = Navy;
+            option.Select();
+            if (node == command) return;
+            option.ShowDropDown();
+            items = option.DropDownItems;
+        }
     }
 
     private void DrawItem(XElement element)
@@ -637,7 +674,8 @@ sealed partial class Editor : Form
 
     private void LocateCommand()
     {
-        if (commands.SelectedItem is not CommandEntry command || document.Root == null) return;
+        if (!highlightRibbon.Checked || commands.SelectedItem is not CommandEntry command || document.Root == null) return;
+        if (menu.Visible) menu.Close();
         var sections = document.Root.Name == "Tab" ? new[] { document.Root } :
             document.Root.Elements().Where(e => e.Name.LocalName is "Tab" or "StaticTab" or "QuickAccessToolbar");
         bool Matches(XElement node) => (string?)node.Attribute("Command") == command.Id;
@@ -658,13 +696,15 @@ sealed partial class Editor : Form
         var header = tabs.Controls.Cast<Control>().FirstOrDefault(c => c.Tag == tab);
         if (header != null) tabs.ScrollControlIntoView(header);
         var target = canvas.Controls.OfType<ResizeButton>().FirstOrDefault(b => b.Element == found);
+        var nested = found.Descendants().FirstOrDefault(Matches);
         if (target != null)
         {
             var x = Math.Max(0, target.Left - Math.Max(0, preview.ClientSize.Width - target.Width) / 2);
             preview.AutoScrollPosition = new Point(x, Math.Max(0, target.Bottom - preview.ClientSize.Height));
+            if (nested != null) RevealMenuPath(target, nested);
         }
         var location = TabLabel(tab!);
-        if (!Matches(found)) location += "  →  " + ButtonLabel(found);
+        if (nested != null) location += "  →  " + ButtonLabel(found);
         Report($"{location}  →  {command.Name}");
     }
 
