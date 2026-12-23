@@ -6,13 +6,39 @@ namespace RibbonEditor;
 
 record TeklaVersion(string Name, string Install, string Profile)
 {
+    private static readonly string Profiles = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Trimble", "Tekla Structures");
+
+    public static TeklaVersion? FromFolder(string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return null;
+        var root = new DirectoryInfo(folder);
+        if (root.Name.Equals("bin", StringComparison.OrdinalIgnoreCase) && root.Parent != null) root = root.Parent;
+        bool HasResources(DirectoryInfo dir) => File.Exists(Path.Combine(dir.FullName, "bin", "TeklaStructuresResources.dll"));
+        if (!HasResources(root))
+        {
+            var candidates = root.EnumerateDirectories("20*").Where(HasResources).Take(2).ToArray();
+            if (candidates.Length != 1) return null;
+            root = candidates[0];
+        }
+        var name = root.Name;
+        if (!Version.TryParse(name, out _))
+        {
+            var executable = Path.Combine(root.FullName, "bin", "TeklaStructures.exe");
+            if (!File.Exists(executable)) return null;
+            var version = System.Diagnostics.FileVersionInfo.GetVersionInfo(executable);
+            if (version.ProductMajorPart < 2000) return null;
+            name = version.ProductMajorPart + ".0";
+        }
+        return new TeklaVersion(name, root.FullName, Path.Combine(Profiles, name));
+    }
+
     public override string ToString() => Name;
 
     public static TeklaVersion[] Find()
     {
         using var versions = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Trimble\Tekla Structures");
-        var profiles = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Trimble", "Tekla Structures");
+        var profiles = Profiles;
         return (versions?.GetSubKeyNames() ?? [])
             .Concat(FilesUnder(profiles, "*", directories: true).Select(Path.GetFileName).OfType<string>())
             .Distinct()

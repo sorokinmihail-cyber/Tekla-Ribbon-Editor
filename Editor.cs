@@ -12,7 +12,9 @@ sealed partial class Editor : Form
     private const int CellHeight = 25;
     private const string CommandDrag = "RibbonEditor.CommandId";
     private const string ItemDrag = "RibbonEditor.MoveItem";
-    private readonly ComboBox versions = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 135 };
+    private readonly ComboBox versions = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 107 };
+    private static readonly string InstallSetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TeklaRibbonEditor", "install.txt");
     private readonly FlowLayoutPanel tabs = new() { Dock = DockStyle.Fill, AutoScroll = true, WrapContents = false };
     private readonly Panel preview = new() { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.FromArgb(248, 250, 252) };
     private readonly Panel canvas = new() { Location = new(0, 0), AllowDrop = true, BackColor = Color.FromArgb(248, 250, 252) };
@@ -67,7 +69,8 @@ sealed partial class Editor : Form
         var toolbar = Bar();
         toolbar.Controls.AddRange([
             Action("Новая", NewRibbon), Action("Открыть XML", OpenFile), Action("Ленты Tekla", OpenInstalled),
-            Action("+ Меню", NewMenu), Action("Экспорт XML", Export), Action("Экспорт вкладки", ExportTab), versions
+            Action("+ Меню", NewMenu), Action("Экспорт XML", Export), Action("Экспорт вкладки", ExportTab), versions,
+            Action("Папка TS…", ChooseInstallation)
         ]);
         layout.Controls.Add(toolbar, 0, 1);
         layout.Controls.Add(tabs, 0, 2);
@@ -142,8 +145,10 @@ sealed partial class Editor : Form
         };
         FormClosing += (_, e) => e.Cancel = !ConfirmClose();
         versions.SelectedIndexChanged += async (_, _) => await LoadCatalog();
-        versions.Items.AddRange(TeklaVersion.Find());
-        if (versions.Items.Count > 0) versions.SelectedIndex = 0;
+        TeklaVersion? manual = null;
+        if (File.Exists(InstallSetting))
+            TryFile(() => manual = TeklaVersion.FromFolder(File.ReadAllText(InstallSetting).Trim()));
+        SetInstallations(manual);
         if (path != null) LoadFile(path);
         else
         {
@@ -151,6 +156,52 @@ sealed partial class Editor : Form
             if (personal != null) LoadFile(personal);
             else SetDocument(document, null, false);
         }
+    }
+
+    private void SetInstallations(TeklaVersion? manual)
+    {
+        versions.Items.Clear();
+        if (manual != null) versions.Items.Add(manual);
+        versions.Items.AddRange(TeklaVersion.Find().Where(v => v.Name != manual?.Name)
+            .OrderByDescending(v => File.Exists(Path.Combine(v.Install, "bin", "TeklaStructuresResources.dll"))).ToArray());
+        if (versions.Items.Count > 0) versions.SelectedIndex = 0;
+        else
+        {
+            generation++;
+            ClearMenu();
+            visuals.Dispose();
+            visuals = new TeklaVisuals();
+            catalog.Clear();
+            MergeCatalog(Catalog.ReadCommands(document));
+            MergeCatalog(imported);
+            Render();
+            Report("Укажите папку установки через «Папка TS…».");
+        }
+    }
+
+    private void ChooseInstallation()
+    {
+        var current = (versions.SelectedItem as TeklaVersion)?.Install;
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = "Выберите папку версии Tekla Structures или её подпапку bin",
+            UseDescriptionForTitle = true, ShowNewFolderButton = false,
+            InitialDirectory = Directory.Exists(current) ? current : ""
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        TryFile(() =>
+        {
+            var version = TeklaVersion.FromFolder(dialog.SelectedPath);
+            if (version == null || Catalog.BuiltInNames(version).Length == 0)
+            {
+                MessageBox.Show(this, "Выберите папку одной версии TS с файлом bin\\TeklaStructuresResources.dll и штатными лентами.",
+                    "Не найдены ресурсы Tekla", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(InstallSetting)!);
+            File.WriteAllText(InstallSetting, version.Install);
+            SetInstallations(version);
+        });
     }
 
     private bool IsPersonalRibbon(string path) =>
@@ -888,6 +939,7 @@ sealed partial class Editor : Form
     private async Task LoadCatalog()
     {
         if (versions.SelectedItem is not TeklaVersion version) return;
+        tips.SetToolTip(versions, version.Install.Length > 0 ? version.Install : "Укажите папку установки TS");
         var current = ++generation;
         Report($"Читаю команды Tekla {version.Name}…");
         var (results, loaded) = await Task.Run(() => (Catalog.FromInstallation(version), TeklaVisuals.Load(version)));
@@ -900,7 +952,7 @@ sealed partial class Editor : Form
         MergeCatalog(Catalog.ReadCommands(document));
         MergeCatalog(imported);
         Render();
-        Report(visuals.Warning ?? $"Tekla {version.Name}   •   {catalog.Count} команд из {results.FileCount} файлов");
+        Report(visuals.Warning ?? $"Tekla {version.Name}   •   {catalog.Count} команд из {results.FileCount} файлов   •   {version.Install}");
     }
 
     private void ImportCatalog()
