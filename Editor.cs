@@ -22,7 +22,8 @@ sealed partial class Editor : Form
     private readonly TextBox search = new() { Dock = DockStyle.Fill, PlaceholderText = "Поиск команды или ID" };
     private readonly Label count = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
-    private readonly TableLayoutPanel properties = new() { Dock = DockStyle.Fill, AutoScroll = true, ColumnCount = 2 };
+    private readonly TableLayoutPanel properties = new() { Dock = DockStyle.Top, AutoSize = true,
+        AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2 };
     private readonly ToolTip tips = new();
     private readonly ContextMenuStrip menu = new() { ImageScalingSize = new Size(24, 24) };
     private readonly Panel fixedTools = new() { Dock = DockStyle.Left, BackColor = Color.White };
@@ -117,8 +118,10 @@ sealed partial class Editor : Form
         inspector.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
         inspector.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         inspector.Controls.Add(Heading("Свойства"));
-        inspector.Controls.Add(properties);
-        properties.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
+        var propertyViewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        propertyViewport.Controls.Add(properties);
+        inspector.Controls.Add(propertyViewport);
+        properties.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
         properties.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         panes.Controls.Add(inspector, 1, 0);
         status.Padding = new Padding(12, 0, 0, 0);
@@ -133,6 +136,17 @@ sealed partial class Editor : Form
             visuals.Dispose();
         };
         commands.DoubleClick += (_, _) => AddSelected();
+        // Navigate only on user input. Filtering and drag initiation also select list rows.
+        commands.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left && commands.IndexFromPoint(e.Location) >= 0)
+                LocateCommand();
+        };
+        commands.KeyUp += (_, e) =>
+        {
+            if (e.KeyCode is Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown or Keys.Enter)
+                LocateCommand();
+        };
         commands.MouseDown += (_, e) =>
         {
             var index = commands.IndexFromPoint(e.Location);
@@ -355,6 +369,7 @@ sealed partial class Editor : Form
             foreach (var section in sections)
             {
                 var button = Action(TabLabel(section), () => { tab = section; item = null; Render(); });
+                button.Tag = section;
                 button.FlatAppearance.BorderSize = 0;
                 button.Padding = new Padding(6, 0, 6, 0);
                 button.Margin = new Padding(1, 1, 1, 0);
@@ -620,6 +635,39 @@ sealed partial class Editor : Form
         if (selected != null) SelectCommand(selected);
     }
 
+    private void LocateCommand()
+    {
+        if (commands.SelectedItem is not CommandEntry command || document.Root == null) return;
+        var sections = document.Root.Name == "Tab" ? new[] { document.Root } :
+            document.Root.Elements().Where(e => e.Name.LocalName is "Tab" or "StaticTab" or "QuickAccessToolbar");
+        bool Matches(XElement node) => (string?)node.Attribute("Command") == command.Id;
+        var found = sections.OrderByDescending(section => section == tab)
+            .SelectMany(section => section.Elements().Where(RibbonFile.IsItem))
+            .Where(button => Matches(button) || button.Descendants().Any(Matches))
+            .OrderByDescending(Matches)
+            .FirstOrDefault();
+        if (found == null)
+        {
+            if (item != null) SelectItem(null);
+            Report($"Команды «{command.Name}» на ленте нет");
+            return;
+        }
+        tab = found.Parent;
+        item = found;
+        Render();
+        var header = tabs.Controls.Cast<Control>().FirstOrDefault(c => c.Tag == tab);
+        if (header != null) tabs.ScrollControlIntoView(header);
+        var target = canvas.Controls.OfType<ResizeButton>().FirstOrDefault(b => b.Element == found);
+        if (target != null)
+        {
+            var x = Math.Max(0, target.Left - Math.Max(0, preview.ClientSize.Width - target.Width) / 2);
+            preview.AutoScrollPosition = new Point(x, Math.Max(0, target.Bottom - preview.ClientSize.Height));
+        }
+        var location = TabLabel(tab!);
+        if (!Matches(found)) location += "  →  " + ButtonLabel(found);
+        Report($"{location}  →  {command.Name}");
+    }
+
     private void SelectCommand(XElement button)
     {
         var id = (string?)button.Attribute("Command");
@@ -816,6 +864,7 @@ sealed partial class Editor : Form
 
     private void ShowProperties()
     {
+        if (properties.Parent is Panel viewport) viewport.AutoScrollPosition = Point.Empty;
         Rebuild(properties, () =>
         {
             properties.RowStyles.Clear();
@@ -830,9 +879,11 @@ sealed partial class Editor : Form
     {
         var index = properties.RowCount++;
         properties.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        properties.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(3, 6, 3, 3) }, 0, index);
+        if (label.Length > 0)
+            properties.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(3, 6, 3, 3) }, 0, index);
         field.Dock = DockStyle.Top;
-        properties.Controls.Add(field, 1, index);
+        properties.Controls.Add(field, label.Length == 0 ? 0 : 1, index);
+        if (label.Length == 0) properties.SetColumnSpan(field, 2);
     }
 
     private TextBox Field(string label, string value)
@@ -898,19 +949,40 @@ sealed partial class Editor : Form
             }));
         }
         var fields = new Dictionary<string, TextBox>();
-        foreach (var (key, label) in new[] { ("Command", "ID команды"), ("Text", "Текст"), ("Icon", "Значок"),
-            ("ShowText", "Показывать текст"), ("ShowIcon", "Показывать значок"), ("X", "X"), ("Y", "Y"), ("Width", "Ширина"), ("Height", "Высота") })
+        foreach (var (key, label) in new[] { ("Command", "ID команды"), ("Text", "Текст"), ("Icon", "Значок") })
         {
-            if (key is "Command" or "Text" or "Icon" or "ShowText" or "ShowIcon")
-            {
-                if (element.Name != "SimpleButton" && element.Attribute(key) == null) continue;
-            }
+            if (element.Name != "SimpleButton" && element.Attribute(key) == null) continue;
             fields[key] = Field(label, (string?)element.Attribute(key) ?? "");
         }
+        var visibility = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
+        foreach (var (key, label) in new[] { ("ShowText", "Текст"), ("ShowIcon", "Значок") })
+        {
+            if (element.Name != "SimpleButton" && element.Attribute(key) == null) continue;
+            visibility.Controls.Add(new CheckBox { Text = label, Tag = key, AutoSize = true,
+                Checked = (string?)element.Attribute(key) != "false" });
+        }
+        var options = visibility.Controls.OfType<CheckBox>().ToArray();
+        if (options.Length > 0) Row("Показывать", visibility);
+        else visibility.Dispose();
+        void Pair(string label, string first, string secondLabel, string second)
+        {
+            var pair = new TableLayoutPanel { AutoSize = true, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+            pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            pair.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            TextBox NumberField(string key) => fields[key] = new TextBox
+                { Text = (string?)element.Attribute(key) ?? "", Dock = DockStyle.Top, AccessibleName = key };
+            pair.Controls.Add(NumberField(first));
+            pair.Controls.Add(new Label { Text = secondLabel, AutoSize = true, Anchor = AnchorStyles.Left });
+            pair.Controls.Add(NumberField(second));
+            Row(label, pair);
+        }
+        Pair("X", "X", "Y", "Y");
+        Pair("Ширина", "Width", "Высота", "Height");
         var actions = Bar();
         actions.AutoSize = true;
         actions.Padding = Padding.Empty;
-        actions.Controls.AddRange([Action("Применить", () => ApplyFields(element, fields)),
+        actions.Controls.AddRange([Action("Применить", () => ApplyFields(element, fields, options)),
             Action("Удалить", () =>
             {
                 if (!ConfirmDelete((string?)element.Attribute("Command") ?? element.Name.LocalName)) return;
@@ -921,7 +993,7 @@ sealed partial class Editor : Form
         Row("", actions);
     }
 
-    private void ApplyFields(XElement element, Dictionary<string, TextBox> fields)
+    private void ApplyFields(XElement element, Dictionary<string, TextBox> fields, IEnumerable<CheckBox> visibility)
     {
         var geometry = new[] { "X", "Y", "Width", "Height" };
         var values = new int[4];
@@ -936,14 +1008,17 @@ sealed partial class Editor : Form
         { Report("Место занято другим элементом."); return; }
         if (fields.TryGetValue("Command", out var id) && string.IsNullOrWhiteSpace(id.Text))
         { Report("Введите ID команды."); return; }
-        foreach (var key in new[] { "ShowText", "ShowIcon" })
-            if (fields.TryGetValue(key, out var value) && value.Text.Length > 0 && !bool.TryParse(value.Text, out _))
-            { Report("Для показа текста и значка укажите true или false."); return; }
+        foreach (var checkbox in visibility)
+        {
+            var key = (string)checkbox.Tag!;
+            if (element.Attribute(key) != null || !checkbox.Checked)
+                element.SetAttributeValue(key, checkbox.Checked);
+        }
         RibbonFile.Place(element, bounds);
         foreach (var (key, field) in fields.Where(pair => !geometry.Contains(pair.Key)))
         {
             var value = field.Text.Trim();
-            element.SetAttributeValue(key, value.Length == 0 ? null : key.StartsWith("Show") ? value.ToLowerInvariant() : value);
+            element.SetAttributeValue(key, value.Length == 0 ? null : value);
         }
         MarkChanged();
     }

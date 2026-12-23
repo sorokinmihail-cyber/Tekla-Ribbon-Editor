@@ -117,9 +117,9 @@ sealed partial class Editor
         var type = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Bounds = new Rectangle(540, 15, 275, 30) };
         type.Items.AddRange(["Все встроенные значки", "Векторные", "PNG"]);
         type.SelectedIndex = 0;
-        var grid = new TableLayoutPanel { Bounds = new Rectangle(10, 55, 810, 375), ColumnCount = 9, RowCount = 5 };
-        for (var i = 0; i < 9; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 9));
-        for (var i = 0; i < 5; i++) grid.RowStyles.Add(new RowStyle(SizeType.Percent, 20));
+        var grid = new TableLayoutPanel { Bounds = new Rectangle(10, 55, 810, 375), ColumnCount = 5, RowCount = 4 };
+        for (var i = 0; i < grid.ColumnCount; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / grid.ColumnCount));
+        for (var i = 0; i < grid.RowCount; i++) grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / grid.RowCount));
         var info = new Label { Bounds = new Rectangle(16, 437, 575, 34), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         var pageLabel = new Label { Bounds = new Rectangle(646, 439, 115, 30), TextAlign = ContentAlignment.MiddleCenter };
         var all = visuals.Gallery().Select(key => (Key: key, Caption: visuals.GalleryLabel(key)))
@@ -127,7 +127,7 @@ sealed partial class Editor
         var matches = all;
         var selection = (string?)element.Attribute("Icon") ?? "";
         int page = 0;
-        const int pageSize = 45;
+        int pageSize = grid.ColumnCount * grid.RowCount;
         using var hover = new ToolTip();
         Button AddAction(string text, int x, int y, Action action)
         {
@@ -140,7 +140,8 @@ sealed partial class Editor
         void SelectIcon(string key)
         {
             selection = key;
-            info.Text = key;
+            var caption = visuals.GalleryLabel(key);
+            info.Text = caption.Length == 0 ? key : $"{caption}   •   {key}";
             foreach (Button b in grid.Controls)
                 b.BackColor = (string?)b.Tag == key ? Color.LightBlue : Color.White;
         }
@@ -168,11 +169,29 @@ sealed partial class Editor
                     button.AutoSize = false;
                     button.Dock = DockStyle.Fill;
                     button.Tag = entry.Key;
-                    button.Image = visuals.Icon("", entry.Key, true);
-                    button.Text = entry.Caption;
-                    button.AutoEllipsis = true;
-                    button.Font = SystemFonts.MessageBoxFont;
-                    button.TextImageRelation = TextImageRelation.ImageAboveText;
+                    button.AccessibleName = entry.Caption.Length == 0 ? entry.Key : entry.Caption;
+                    var image = visuals.Icon("", entry.Key, true);
+                    button.Paint += (_, e) =>
+                    {
+                        var area = button.ClientRectangle;
+                        int labelHeight = entry.Caption.Length == 0 ? 0 : area.Height / 2;
+                        var iconHeight = area.Height - labelHeight - 10;
+                        if (image != null && iconHeight > 0)
+                        {
+                            var scale = Math.Min(1f, Math.Min((area.Width - 8f) / image.Width, (float)iconHeight / image.Height));
+                            int width = (int)(image.Width * scale);
+                            int height = (int)(image.Height * scale);
+                            e.Graphics.DrawImage(image, (area.Width - width) / 2, 4 + (iconHeight - height) / 2, width, height);
+                        }
+                        if (labelHeight == 0) return;
+                        var label = new Rectangle(5, area.Height - labelHeight - 4, area.Width - 10, labelHeight);
+                        const TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak |
+                            TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+                        var measured = TextRenderer.MeasureText(e.Graphics, entry.Caption, button.Font,
+                            new Size(label.Width, int.MaxValue), flags);
+                        TextRenderer.DrawText(e.Graphics, entry.Caption, button.Font, label, Navy,
+                            measured.Height <= label.Height ? flags : flags | TextFormatFlags.EndEllipsis);
+                    };
                     hover.SetToolTip(button, (entry.Caption + Environment.NewLine + entry.Key).Trim());
                     grid.Controls.Add(button);
                 }
