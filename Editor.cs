@@ -19,6 +19,9 @@ sealed partial class Editor : Form
     private static readonly string HighlightSetting = Path.Combine(SettingsFolder, "highlight.txt");
     private readonly CheckBox highlightRibbon = new() { Text = "Подсвечивать на ленте", AutoSize = true,
         Dock = DockStyle.Right, Checked = true };
+    private readonly CheckBox missingOnly = new() { Text = "Только отсутствующие на ленте",
+        AutoSize = true, Dock = DockStyle.Right };
+    private const int UsageWidth = 80;
     private readonly FlowLayoutPanel tabs = new() { Dock = DockStyle.Fill, AutoScroll = true, WrapContents = false };
     private readonly Panel preview = new() { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.FromArgb(248, 250, 252) };
     private readonly Panel canvas = new() { Location = new(0, 0), AllowDrop = true, BackColor = Color.FromArgb(248, 250, 252) };
@@ -37,6 +40,7 @@ sealed partial class Editor : Form
     private XElement? tab;
     private XElement? item;
     private sealed record CommandMatch(XElement Button, XElement Entry);
+    private readonly Dictionary<string, List<CommandMatch>> occurrences = new(StringComparer.Ordinal);
     private sealed record MatchCycle(string Id, CommandMatch[] Matches, int Index);
     private MatchCycle? matchCycle;
     private string? sourcePath;
@@ -109,11 +113,16 @@ sealed partial class Editor : Form
         foreach (var h in new[] { 32, 34, 25 }) library.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
         library.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         library.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        library.Controls.Add(Heading("Каталог команд"));
+        var catalogHeading = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        catalogHeading.Controls.Add(Heading("Каталог команд"));
+        catalogHeading.Controls.Add(missingOnly);
+        library.Controls.Add(catalogHeading);
         library.Controls.Add(search);
         var catalogOptions = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         catalogOptions.Controls.Add(count);
         catalogOptions.Controls.Add(highlightRibbon);
+        catalogOptions.Controls.Add(new Label { Text = "На ленте", Dock = DockStyle.Right,
+            Width = UsageWidth + SystemInformation.VerticalScrollBarWidth, TextAlign = ContentAlignment.MiddleCenter });
         library.Controls.Add(catalogOptions);
         library.Controls.Add(commands);
         var add = Bar();
@@ -137,6 +146,7 @@ sealed partial class Editor : Form
         status.Padding = new Padding(12, 0, 0, 0);
         layout.Controls.Add(status, 0, 5);
         search.TextChanged += (_, _) => FilterCatalog();
+        missingOnly.CheckedChanged += (_, _) => FilterCatalog();
         if (File.Exists(HighlightSetting))
             TryFile(() => highlightRibbon.Checked = !string.Equals(File.ReadAllText(HighlightSetting).Trim(),
                 "false", StringComparison.OrdinalIgnoreCase));
@@ -284,6 +294,7 @@ sealed partial class Editor : Form
         suggestedName = path == null ? null : Path.GetFileName(path);
         tab = next.Root?.Name.LocalName == "Tab" ? next.Root : next.Root?.Element("Tab");
         item = null;
+        IndexCommands();
         MergeCatalog(Catalog.ReadCommands(next));
         Render();
         Report(path ?? "Новая лента");
@@ -298,6 +309,10 @@ sealed partial class Editor : Form
     private void MarkChanged()
     {
         dirty = true;
+        IndexCommands();
+        if (missingOnly.Checked || occurrences.Keys.Any(id => !catalog.ContainsKey(id)))
+            MergeCatalog(Catalog.ReadCommands(document));
+        else commands.Invalidate();
         Report("Есть несохранённые изменения");
         Render();
     }
@@ -495,15 +510,23 @@ sealed partial class Editor : Form
     {
         if (sender is not ListBox list || e.Index < 0 || e.Index >= list.Items.Count) return;
         var entry = (CommandEntry)list.Items[e.Index];
-        DrawCommandRow(e, entry.Name, entry.Id, visuals.Icon(entry.Id, "", false));
+        int? usage = list == commands ? occurrences.GetValueOrDefault(entry.Id)?.Count ?? 0 : null;
+        DrawCommandRow(e, entry.Name, entry.Id, visuals.Icon(entry.Id, "", false), usage);
     }
 
-    private void DrawCommandRow(DrawItemEventArgs e, string caption, string id, Bitmap? image)
+    private void DrawCommandRow(DrawItemEventArgs e, string caption, string id, Bitmap? image, int? usage = null)
     {
         var selected = e.State.HasFlag(DrawItemState.Selected);
         e.Graphics.FillRectangle(selected ? Brushes.LightSteelBlue : Brushes.White, e.Bounds);
         if (image != null) e.Graphics.DrawImage(image, 8, e.Bounds.Y + (e.Bounds.Height - 20) / 2, 20, 20);
         var line = new Rectangle(36, e.Bounds.Y, Math.Max(1, e.Bounds.Width - 44), e.Bounds.Height);
+        if (usage.HasValue)
+        {
+            line.Width -= UsageWidth;
+            var cell = new Rectangle(e.Bounds.Right - UsageWidth, e.Bounds.Top, UsageWidth, e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, usage.Value.ToString(), Font, cell, usage == 0 ? Color.DimGray : Blue,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
         var name = new Rectangle(line.X, line.Y, line.Width * 56 / 100, line.Height);
         var code = Rectangle.FromLTRB(name.Right + 5, line.Top, line.Right, line.Bottom);
         const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
@@ -690,7 +713,10 @@ sealed partial class Editor : Form
         var cycle = matchCycle;
         if (cycle == null || cycle.Id != command.Id)
         {
-            var matches = FindMatches(document.Root, command.Id).ToArray();
+            var matches = occurrences.TryGetValue(command.Id, out var locations)
+                ? locations.OrderByDescending(m => (string?)m.Button.Attribute("Command") == command.Id)
+                    .ThenByDescending(m => m.Button.Parent == tab).ToArray()
+                : Array.Empty<CommandMatch>();
             cycle = new MatchCycle(command.Id, matches, 0);
         }
         else
@@ -726,20 +752,24 @@ sealed partial class Editor : Form
         Report($"{counter}{location}  →  {command.Name}");
     }
 
-    private IEnumerable<CommandMatch> FindMatches(XElement root, string id)
+    private void IndexCommands()
     {
+        occurrences.Clear();
+        var root = document.Root!;
         var sections = root.Name == "Tab" ? new[] { root } :
             root.Elements().Where(e => e.Name.LocalName is "Tab" or "StaticTab" or "QuickAccessToolbar");
-        bool Matches(XElement node) => (string?)node.Attribute("Command") == id;
-        var buttons = sections.OrderByDescending(section => section == tab)
-            .SelectMany(section => section.Elements().Where(RibbonFile.IsItem))
-            .OrderByDescending(Matches);
-        foreach (var button in buttons)
+        foreach (var button in sections.SelectMany(section => section.Elements().Where(RibbonFile.IsItem)))
         {
-            // A split button often repeats its default command in the menu.
-            var entries = button.Descendants().Where(Matches).ToArray();
-            if (entries.Length == 0 && Matches(button)) yield return new CommandMatch(button, button);
-            foreach (var entry in entries) yield return new CommandMatch(button, entry);
+            foreach (var entry in button.DescendantsAndSelf())
+            {
+                var id = (string?)entry.Attribute("Command");
+                if (string.IsNullOrWhiteSpace(id)) continue;
+                // Count a split button's repeated default command at its menu entry only.
+                if (entry == button && button.Descendants().Any(child => (string?)child.Attribute("Command") == id))
+                    continue;
+                if (!occurrences.TryGetValue(id, out var matches)) occurrences[id] = matches = [];
+                matches.Add(new CommandMatch(button, entry));
+            }
         }
     }
 
@@ -751,6 +781,7 @@ sealed partial class Editor : Form
             commands.ClearSelected();
             return;
         }
+        if (missingOnly.Checked) missingOnly.Checked = false;
         if (catalog.TryAdd(id, Catalog.Humanize(id))) FilterCatalog();
         var match = commands.Items.Cast<CommandEntry>().FirstOrDefault(entry => entry.Id == id);
         if (match == null)
@@ -1156,7 +1187,8 @@ sealed partial class Editor : Form
         matchCycle = null;
         var selectedId = (commands.SelectedItem as CommandEntry)?.Id;
         var query = search.Text.Trim();
-        var entries = catalog.Where(pair => pair.Key.Contains(query, StringComparison.OrdinalIgnoreCase)
+        var entries = catalog.Where(pair => !missingOnly.Checked || !occurrences.ContainsKey(pair.Key))
+            .Where(pair => pair.Key.Contains(query, StringComparison.OrdinalIgnoreCase)
             || pair.Value.Contains(query, StringComparison.OrdinalIgnoreCase)
             || visuals.Caption(pair.Key, "ShortText", "").Contains(query, StringComparison.OrdinalIgnoreCase))
             .OrderBy(pair => pair.Value, StringComparer.CurrentCultureIgnoreCase)
