@@ -13,7 +13,66 @@ sealed partial class Editor
     private readonly Button redoButton = new();
     private readonly Button undoList = new();
     private readonly Button redoList = new();
-    private readonly ContextMenuStrip historyMenu = new() { ShowImageMargin = false };
+    private readonly HistoryMenu historyMenu = new() { ShowImageMargin = false };
+
+    private sealed class HistoryMenu : ContextMenuStrip
+    {
+        private int highlighted;
+
+        public HistoryMenu() => Renderer = new RangeRenderer(this);
+
+        private void Highlight(ToolStripItem? row)
+        {
+            // Item zero is the heading. The remaining indices are step counts.
+            int count = row is { Enabled: true } ? Math.Max(0, Items.IndexOf(row)) : 0;
+            if (highlighted == count) return;
+            highlighted = count;
+            Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            Highlight(GetItemAt(e.Location));
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            Highlight(GetItemAt(e.Location));
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            Highlight(null);
+        }
+
+        protected override void OnClosed(ToolStripDropDownClosedEventArgs e)
+        {
+            Highlight(null);
+            base.OnClosed(e);
+        }
+
+        private sealed class RangeRenderer(HistoryMenu menu) : ToolStripProfessionalRenderer
+        {
+            private bool InRange(ToolStripItem item) =>
+                menu.highlighted > 0 && menu.Items.IndexOf(item) is > 0 and var index && index <= menu.highlighted;
+
+            protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+            {
+                if (InRange(e.Item))
+                    e.Graphics.FillRectangle(SystemBrushes.Highlight, new Rectangle(Point.Empty, e.Item.Size));
+                else base.OnRenderMenuItemBackground(e);
+            }
+
+            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+            {
+                if (InRange(e.Item)) e.TextColor = SystemColors.HighlightText;
+                base.OnRenderItemText(e);
+            }
+        }
+    }
 
     private Control HistoryBar()
     {
