@@ -19,8 +19,9 @@ sealed partial class Editor : Form
     private static readonly string HighlightSetting = Path.Combine(SettingsFolder, "highlight.txt");
     private readonly CheckBox highlightRibbon = new() { Text = "Подсвечивать на ленте", AutoSize = true,
         Dock = DockStyle.Right, Checked = true };
-    private readonly CheckBox missingOnly = new() { Text = "Только отсутствующие на ленте",
-        AutoSize = true, Dock = DockStyle.Right };
+    private enum UsageFilter { All, Missing, Repeated }
+    private readonly ComboBox usageFilter = new() { DropDownStyle = ComboBoxStyle.DropDownList,
+        Width = 255, Dock = DockStyle.Right, AccessibleName = "Число вхождений на ленте" };
     private const int UsageWidth = 80;
     private readonly FlowLayoutPanel tabs = new() { Dock = DockStyle.Fill, AutoScroll = true, WrapContents = false };
     private readonly Panel preview = new() { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.FromArgb(248, 250, 252) };
@@ -115,7 +116,9 @@ sealed partial class Editor : Form
         library.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var catalogHeading = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         catalogHeading.Controls.Add(Heading("Каталог команд"));
-        catalogHeading.Controls.Add(missingOnly);
+        usageFilter.Items.AddRange(["Все команды", "Только отсутствующие на ленте", "Только повторяющиеся"]);
+        usageFilter.SelectedIndex = (int)UsageFilter.All;
+        catalogHeading.Controls.Add(usageFilter);
         library.Controls.Add(catalogHeading);
         library.Controls.Add(search);
         var catalogOptions = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
@@ -146,7 +149,7 @@ sealed partial class Editor : Form
         status.Padding = new Padding(12, 0, 0, 0);
         layout.Controls.Add(status, 0, 5);
         search.TextChanged += (_, _) => FilterCatalog();
-        missingOnly.CheckedChanged += (_, _) => FilterCatalog();
+        usageFilter.SelectedIndexChanged += (_, _) => FilterCatalog();
         if (File.Exists(HighlightSetting))
             TryFile(() => highlightRibbon.Checked = !string.Equals(File.ReadAllText(HighlightSetting).Trim(),
                 "false", StringComparison.OrdinalIgnoreCase));
@@ -310,7 +313,7 @@ sealed partial class Editor : Form
     {
         dirty = true;
         IndexCommands();
-        if (missingOnly.Checked || occurrences.Keys.Any(id => !catalog.ContainsKey(id)))
+        if (usageFilter.SelectedIndex != (int)UsageFilter.All || occurrences.Keys.Any(id => !catalog.ContainsKey(id)))
             MergeCatalog(Catalog.ReadCommands(document));
         else commands.Invalidate();
         Report("Есть несохранённые изменения");
@@ -781,7 +784,7 @@ sealed partial class Editor : Form
             commands.ClearSelected();
             return;
         }
-        if (missingOnly.Checked) missingOnly.Checked = false;
+        if (!MatchesUsage(id)) usageFilter.SelectedIndex = (int)UsageFilter.All;
         if (catalog.TryAdd(id, Catalog.Humanize(id))) FilterCatalog();
         var match = commands.Items.Cast<CommandEntry>().FirstOrDefault(entry => entry.Id == id);
         if (match == null)
@@ -1182,12 +1185,19 @@ sealed partial class Editor : Form
         FilterCatalog();
     }
 
+    private bool MatchesUsage(string id) => (UsageFilter)usageFilter.SelectedIndex switch
+    {
+        UsageFilter.Missing => !occurrences.ContainsKey(id),
+        UsageFilter.Repeated => occurrences.GetValueOrDefault(id) is { Count: > 1 },
+        _ => true
+    };
+
     private void FilterCatalog()
     {
         matchCycle = null;
         var selectedId = (commands.SelectedItem as CommandEntry)?.Id;
         var query = search.Text.Trim();
-        var entries = catalog.Where(pair => !missingOnly.Checked || !occurrences.ContainsKey(pair.Key))
+        var entries = catalog.Where(pair => MatchesUsage(pair.Key))
             .Where(pair => pair.Key.Contains(query, StringComparison.OrdinalIgnoreCase)
             || pair.Value.Contains(query, StringComparison.OrdinalIgnoreCase)
             || visuals.Caption(pair.Key, "ShortText", "").Contains(query, StringComparison.OrdinalIgnoreCase))
